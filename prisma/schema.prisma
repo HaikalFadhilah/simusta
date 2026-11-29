@@ -1,0 +1,286 @@
+// Skema SIMUSTA (Sistem Informasi Seleksi Mustahik) BAZNAS — metode Simple Additive Weighting (SAW)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider          = "mysql"
+  url               = env("DATABASE_URL")
+  shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  AMIL
+  PIMPINAN
+}
+
+enum StatusPeriode {
+  DRAFT
+  AKTIF
+  SELESAI
+}
+
+enum JenisKriteria {
+  BENEFIT
+  COST
+}
+
+enum Asnaf {
+  FAKIR
+  MISKIN
+  AMIL
+  MUALAF
+  RIQAB
+  GHARIMIN
+  FISABILILLAH
+  IBNU_SABIL
+}
+
+enum JenisKelamin {
+  L
+  P
+}
+
+enum JenisDokumen {
+  KTP
+  KK
+  SKTM
+}
+
+enum StatusDokumen {
+  MENUNGGU
+  TERVERIFIKASI
+  PERLU_DICEK
+}
+
+enum StatusHasil {
+  LOLOS
+  TIDAK_LOLOS
+}
+
+enum KategoriLog {
+  PERIODE
+  KRITERIA
+  PENDAFTAR
+  PENILAIAN
+  PERHITUNGAN
+  HASIL
+  LAPORAN
+  AKUN
+}
+
+enum JenisLaporan {
+  REKAP
+  PENERIMA
+  PERHITUNGAN
+  PENDAFTAR
+}
+
+enum FormatLaporan {
+  PDF
+  XLSX
+}
+
+model User {
+  id           Int       @id @default(autoincrement())
+  nama         String    @db.VarChar(100)
+  email        String    @unique @db.VarChar(150)
+  passwordHash String    @db.VarChar(100)
+  role         Role
+  aktif        Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  logs        AuditLog[]
+  pendaftar   Pendaftar[]      @relation("PendaftarDibuatOleh")
+  perhitungan Perhitungan[]
+  laporan     RiwayatLaporan[]
+}
+
+model Periode {
+  id             Int           @id @default(autoincrement())
+  nama           String        @db.VarChar(100)
+  tanggalMulai   DateTime      @db.Date
+  tanggalSelesai DateTime      @db.Date
+  kuota          Int
+  catatan        String?       @db.Text
+  status         StatusPeriode @default(DRAFT)
+  finalizedAt    DateTime?
+  finalizedById  Int?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  pendaftar   Pendaftar[]
+  perhitungan Perhitungan[]
+  laporan     RiwayatLaporan[]
+}
+
+model Kriteria {
+  id         Int           @id @default(autoincrement())
+  kode       String        @unique @db.VarChar(10)
+  nama       String        @db.VarChar(100)
+  /// Bobot dalam persen (total seluruh kriteria = 100).
+  bobot      Float
+  jenis      JenisKriteria
+  keterangan String?       @db.VarChar(255)
+  urutan     Int           @default(0)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  subKriteria SubKriteria[]
+  penilaian   Penilaian[]
+}
+
+model SubKriteria {
+  id         Int      @id @default(autoincrement())
+  kriteriaId Int
+  keterangan String   @db.VarChar(120)
+  /// Nilai numerik (> 0) yang masuk ke matriks keputusan.
+  nilai      Int
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  kriteria  Kriteria    @relation(fields: [kriteriaId], references: [id], onDelete: Cascade)
+  penilaian Penilaian[]
+
+  @@unique([kriteriaId, nilai])
+  @@unique([kriteriaId, keterangan])
+}
+
+model Pendaftar {
+  id               Int          @id @default(autoincrement())
+  periodeId        Int
+  nik              String       @db.VarChar(16)
+  noKk             String       @db.VarChar(16)
+  nama             String       @db.VarChar(100)
+  tempatLahir      String       @db.VarChar(60)
+  tanggalLahir     DateTime     @db.Date
+  jenisKelamin     JenisKelamin
+  noHp             String?      @db.VarChar(16)
+  alamat           String       @db.Text
+  kelurahan        String       @db.VarChar(60)
+  kecamatan        String       @db.VarChar(60)
+  kota             String       @db.VarChar(60)
+  asnaf            Asnaf
+  jumlahTanggungan Int
+  penghasilan      Int
+  createdById      Int?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  periode   Periode        @relation(fields: [periodeId], references: [id], onDelete: Restrict)
+  createdBy User?          @relation("PendaftarDibuatOleh", fields: [createdById], references: [id], onDelete: SetNull)
+  dokumen   Dokumen[]
+  penilaian Penilaian[]
+  hasil     HasilSeleksi[]
+
+  @@unique([periodeId, nik])
+  @@index([periodeId, nama])
+}
+
+model Dokumen {
+  id          Int           @id @default(autoincrement())
+  pendaftarId Int
+  jenis       JenisDokumen
+  namaFile    String        @db.VarChar(200)
+  /// Nama file di folder storage (bukan path dari pengguna).
+  storageKey  String        @unique @db.VarChar(80)
+  mime        String        @db.VarChar(50)
+  ukuran      Int
+  status      StatusDokumen @default(MENUNGGU)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  pendaftar Pendaftar @relation(fields: [pendaftarId], references: [id], onDelete: Cascade)
+
+  @@unique([pendaftarId, jenis])
+}
+
+model Penilaian {
+  id            Int      @id @default(autoincrement())
+  pendaftarId   Int
+  kriteriaId    Int
+  subKriteriaId Int
+  updatedById   Int?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  pendaftar   Pendaftar   @relation(fields: [pendaftarId], references: [id], onDelete: Cascade)
+  kriteria    Kriteria    @relation(fields: [kriteriaId], references: [id], onDelete: Cascade)
+  subKriteria SubKriteria @relation(fields: [subKriteriaId], references: [id], onDelete: Restrict)
+
+  @@unique([pendaftarId, kriteriaId])
+}
+
+/// Satu kali menjalankan SAW. Snapshot menyimpan bobot, matriks X, R dan V
+/// sehingga hasil lama tetap bisa diaudit walau kriteria diubah kemudian.
+model Perhitungan {
+  id               Int      @id @default(autoincrement())
+  periodeId        Int
+  createdById      Int?
+  jumlahAlternatif Int
+  dikecualikan     Int
+  snapshot         Json
+  createdAt        DateTime @default(now())
+
+  periode   Periode        @relation(fields: [periodeId], references: [id], onDelete: Cascade)
+  createdBy User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  hasil     HasilSeleksi[]
+
+  @@index([periodeId, createdAt])
+}
+
+model HasilSeleksi {
+  id             Int         @id @default(autoincrement())
+  perhitunganId  Int
+  pendaftarId    Int
+  skor           Float
+  peringkat      Int
+  statusOtomatis StatusHasil
+  status         StatusHasil
+  override       Boolean     @default(false)
+  alasanOverride String?     @db.Text
+  overrideById   Int?
+  overrideAt     DateTime?
+
+  perhitungan Perhitungan @relation(fields: [perhitunganId], references: [id], onDelete: Cascade)
+  pendaftar   Pendaftar   @relation(fields: [pendaftarId], references: [id], onDelete: Cascade)
+
+  @@unique([perhitunganId, pendaftarId])
+  @@index([perhitunganId, peringkat])
+}
+
+model AuditLog {
+  id         Int         @id @default(autoincrement())
+  userId     Int?
+  kategori   KategoriLog
+  deskripsi  String      @db.Text
+  entitas    String?     @db.VarChar(30)
+  entitasId  Int?
+  detail     Json?
+  createdAt  DateTime    @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([entitas, entitasId])
+}
+
+model RiwayatLaporan {
+  id        Int           @id @default(autoincrement())
+  jenis     JenisLaporan
+  format    FormatLaporan
+  periodeId Int
+  userId    Int?
+  namaFile  String        @db.VarChar(150)
+  ukuran    Int?
+  createdAt DateTime      @default(now())
+
+  periode Periode @relation(fields: [periodeId], references: [id], onDelete: Cascade)
+  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+}
